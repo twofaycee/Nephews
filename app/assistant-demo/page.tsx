@@ -37,7 +37,9 @@ export default function AssistantDemoPage() {
   ]);
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState(false);
-  const [activeTab, setActiveTab] = useState<"chat" | "catering">("chat");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [activeTab, setActiveTab] = useState<"chat" | "reservation" | "catering">("chat");
 
   const starterCount = useMemo(() => messages.filter((m) => m.role === "user").length, [messages]);
 
@@ -48,9 +50,52 @@ export default function AssistantDemoPage() {
     setDraft("");
   }
 
-  function submitCatering(e: FormEvent<HTMLFormElement>) {
+  async function submitInquiry(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setSent(true);
+    setSubmitting(true);
+    setSubmitError("");
+    const form = e.currentTarget;
+    const values = new FormData(form);
+    const contact = String(values.get("contact") || "").trim();
+    const isEmail = contact.includes("@");
+    const dateValue = String(values.get("requested_date") || "");
+    const partyValue = String(values.get("party_size") || "");
+    const payload = {
+      name: String(values.get("name") || "").trim(),
+      phone: isEmail ? null : contact,
+      email: isEmail ? contact : null,
+      inquiry_type: activeTab === "reservation" ? "reservation" : "catering",
+      requested_date: dateValue || null,
+      party_size: partyValue ? Number(partyValue) : null,
+      message: String(values.get("message") || "").trim(),
+      marketing_opt_in: values.get("marketing_opt_in") === "on",
+    };
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!supabaseUrl || !supabaseKey) {
+      setSubmitError("The request system is not configured yet. Please call (423) 802-2753.");
+      setSubmitting(false);
+      return;
+    }
+    try {
+      const response = await fetch(`${supabaseUrl}/rest/v1/restaurant_inquiries`, {
+        method: "POST",
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error("Request could not be submitted.");
+      setSent(true);
+      form.reset();
+    } catch {
+      setSubmitError("We couldn't send that request. Please call (423) 802-2753 instead.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -130,8 +175,9 @@ export default function AssistantDemoPage() {
 
           <aside className="panel side">
             <div className="tabs">
-              <button className={`tab ${activeTab === "chat" ? "active" : ""}`} onClick={() => setActiveTab("chat")}>Restaurant info</button>
-              <button className={`tab ${activeTab === "catering" ? "active" : ""}`} onClick={() => setActiveTab("catering")}>Catering lead</button>
+              <button className={`tab ${activeTab === "chat" ? "active" : ""}`} onClick={() => { setActiveTab("chat"); setSent(false); setSubmitError(""); }}>Restaurant info</button>
+              <button className={`tab ${activeTab === "reservation" ? "active" : ""}`} onClick={() => { setActiveTab("reservation"); setSent(false); setSubmitError(""); }}>Reservation</button>
+              <button className={`tab ${activeTab === "catering" ? "active" : ""}`} onClick={() => { setActiveTab("catering"); setSent(false); setSubmitError(""); }}>Catering</button>
             </div>
             {activeTab === "chat" ? <>
               <h2>Here when customers need us.</h2>
@@ -144,17 +190,20 @@ export default function AssistantDemoPage() {
               </div>
               <a className="gold-button" href="tel:+14238022753" style={{display:"flex",alignItems:"center",justifyContent:"center",textDecoration:"none"}}>Call Nephews</a>
             </> : <>
-              <h2>Interested in catering?</h2>
-              <p>This sample form shows how a customer inquiry could be collected for staff follow-up. It does not send or store information yet.</p>
-              {sent ? <div className="info-item" role="status"><span className="info-icon">✓</span><span>Demo submitted. In the live version, this request will be securely delivered to the Nephews team.</span></div> : <form onSubmit={submitCatering}>
-                <label className="field">Your name<input required placeholder="Name" /></label>
-                <label className="field">Phone or email<input required placeholder="How should the team reach you?" /></label>
-                <label className="field">Event date<input type="date" /></label>
-                <label className="field">Tell us about your event<textarea placeholder="Guest count, event type, and anything else..." /></label>
-                <button className="gold-button" type="submit">Preview catering request</button>
+              <h2>{activeTab === "reservation" ? "Request a table" : "Interested in catering?"}</h2>
+              <p>{activeTab === "reservation" ? "Send a reservation request. Your table is not confirmed until a Nephews team member contacts you." : "Tell the team about your event. They will follow up to discuss options, availability, and pricing."}</p>
+              {sent ? <div className="info-item" role="status"><span className="info-icon">✓</span><span>Your request was submitted. The Nephews team will need to contact you to confirm details.</span></div> : <form onSubmit={submitInquiry}>
+                <label className="field">Your name<input name="name" required minLength={2} maxLength={100} placeholder="Name" /></label>
+                <label className="field">Phone or email<input name="contact" required placeholder="Best number or email" /></label>
+                <label className="field">{activeTab === "reservation" ? "Requested date" : "Event date"}<input name="requested_date" type="date" required={activeTab === "reservation"} /></label>
+                <label className="field">{activeTab === "reservation" ? "Party size" : "Estimated guests"}<input name="party_size" type="number" min="1" max="30" required={activeTab === "reservation"} placeholder="Number of guests" /></label>
+                <label className="field">{activeTab === "reservation" ? "Additional details" : "Tell us about your event"}<textarea name="message" required minLength={5} maxLength={2000} placeholder={activeTab === "reservation" ? "Preferred time and any special requests..." : "Event type, location, menu needs, and anything else..."} /></label>
+                <label className="field" style={{display:"flex",gridTemplateColumns:"18px 1fr",alignItems:"center",fontWeight:400,letterSpacing:0}}><input name="marketing_opt_in" type="checkbox" style={{width:16}} /> I agree to receive occasional updates from Nephews. Optional.</label>
+                {submitError && <p role="alert" style={{color:"#ffb4a9"}}>{submitError}</p>}
+                <button className="gold-button" type="submit" disabled={submitting}>{submitting ? "Sending..." : activeTab === "reservation" ? "Send reservation request" : "Send catering inquiry"}</button>
               </form>}
             </>}
-            <div className="disclaimer">Concept preview only. The chat uses sample responses; no live AI, booking, email, SMS, or customer-data storage is connected. Restaurant details, menu, hours, and workflows must be approved before launch.</div>
+            <div className="disclaimer">The chat still uses sample responses. Reservation requests are not confirmed bookings. Customer inquiry forms require the Nephews team to approve this system before public use; marketing updates are optional and unchecked by default.</div>
           </aside>
         </section>
         <div className="foot">NEPHEWS BAR GRILL • CUSTOMER EXPERIENCE DEMO • NOT A LIVE BOOKING SYSTEM</div>
